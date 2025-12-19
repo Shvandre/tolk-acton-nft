@@ -1,0 +1,48 @@
+# Acton main directory
+.acton/
+
+# Build directory
+build/
+
+.DS_Store
+node_modules/
+
+# VS Code
+.vscode/*
+.history/
+*.vsix
+
+# IDEA files
+.idea
+
+# Vim
+Session.vim
+.vim/
+
+# Other private editor folders
+.nvim/
+.emacs/
+.helix/
+
+.env
+*.mnemonic
+
+# Acton main directory
+.acton/
+
+# Mnemonic files
+*.mnemonic
+
+# Acton main directory
+.acton/
+
+# Mnemonic files
+*.mnemonic
+
+# Acton main directory
+.acton/
+
+# Mnemonic and wallet files
+*.mnemonic
+wallets.toml
+global.wallets.toml

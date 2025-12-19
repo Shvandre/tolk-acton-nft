@@ -1,0 +1,15 @@
+[package]
+name = "ActonNFT"
+description = "NFT implementation written in Tolk with a power of Acton"
+version = "0.1.0"
+license = "MIT"
+
+[contracts.nft-collection]
+name = "Collection"
+src = "contracts/nft-collection-contract.tolk"
+depends = ["nft-item"]
+
+[contracts.nft-item]
+name = "Item"
+src = "contracts/nft-item-contract.tolk"
+depends = []
