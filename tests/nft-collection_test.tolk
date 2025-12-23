@@ -631,3 +631,205 @@ get fun `test should fail when op not on list`() {
         exit_code: 0xFFFF,
     });
 }
+
+get fun `test should fail when response address in different workchain`() {
+    val (nftCollection, _, _) = setupTest();
+    val nftOwner = net.treasury("nft-owner");
+    val nftReceiverAddress = net.randomAddress();
+    val excessesAddress = net.randomAddress("excesses", -1);  // masterchain
+
+    val nftItem = nftFixture(nftCollection, nftOwner.address);
+
+    val result = nftItem.sendAskToChangeOwnership(
+        nftOwner.address,
+        0,  // queryId
+        nftReceiverAddress,
+        excessesAddress,  // sendExcessesTo in different workchain
+        createEmptyDict(),  // customPayload
+        0,  // forwardTonAmount
+        beginCell().storeBool(false).toSlice(),  // forwardPayload
+        {
+            value: ton("0.05"),
+            bounce: true,
+        }
+    );
+
+    expect(result).toHaveFailedTx<AskToChangeOwnership>({
+        from: nftOwner.address,
+        to: nftItem.address,
+        exit_code: 333,
+    });
+}
+
+get fun `test should fail with no fwd payload provided`() {
+    val (nftCollection, _, _) = setupTest();
+    val nftOwner = net.treasury("nft-owner");
+    val nftReceiverAddress = net.randomAddress();
+    val responseAddress = net.randomAddress();
+
+    val nftItem = nftFixture(nftCollection, nftOwner.address);
+
+    val ownerBeforeTransfer = nftItem.get_nft_data().ownerAddress;
+    expect(ownerBeforeTransfer!!).toEqual(nftOwner.address);
+
+    val body = beginCell()
+        .storeUint(0x5fcc3d14, 32)  // op::transfer
+        .storeUint(42, 64)          // queryId
+        .storeAddress(nftReceiverAddress)  // new_owner
+        .storeAddress(responseAddress)     // response_destination
+        .storeMaybeRef(null)        // custom_payload
+        .storeCoins(999)            // forward_amount
+        // missing forward_payload!
+        .endCell();
+
+    val result = nftItem.sendAny(
+        nftOwner.address,
+        body,
+        {
+            value: ton("0.05"),
+            bounce: true,
+        }
+    );
+
+    expect(result).toHaveFailedTx({
+        from: nftOwner.address,
+        to: nftItem.address,
+        body: body,
+        exit_code: 708,  // No forward payload provided
+    });
+
+    val ownerAfterTransfer = nftItem.get_nft_data().ownerAddress;
+    expect(ownerAfterTransfer!!).toEqual(ownerBeforeTransfer!!);
+}
+
+get fun `test should transfer ownership with forward payload in slice`() {
+    val (nftCollection, _, _) = setupTest();
+    val nftOwner = net.treasury("nft-owner");
+    val nftReceiverAddress = net.randomAddress();
+
+    val nftItem = nftFixture(nftCollection, nftOwner.address);
+    val queryId = 42;
+    val forwardAmount = ton("0.01");
+
+    // forward_payload as inline slice (not ref)
+    val forwardPayloadSlice = beginCell()
+        .storeBool(false)  // not a ref
+        .storeUint(0xDEADBEEF, 32)  // some payload data
+        .toSlice();
+
+    val result = nftItem.sendAskToChangeOwnership(
+        nftOwner.address,
+        queryId,
+        nftReceiverAddress,
+        null,  // sendExcessesTo
+        createEmptyDict(),  // customPayload
+        forwardAmount,
+        forwardPayloadSlice,
+        {
+            value: ton("0.05"),
+            bounce: true,
+        }
+    );
+
+    expect(result).toHaveSuccessfulTx<AskToChangeOwnership>({
+        from: nftOwner.address,
+        to: nftItem.address,
+    });
+
+    expect(result).toHaveTx<NotificationForNewOwner>({
+        from: nftItem.address,
+        to: nftReceiverAddress,
+        bounce: false,
+    });
+
+    val ownerAfterTransfer = nftItem.get_nft_data().ownerAddress;
+    expect(ownerAfterTransfer!!).toEqual(nftReceiverAddress);
+}
+
+get fun `test should fail with incomplete transfer body`() {
+    val (nftCollection, _, _) = setupTest();
+    val nftOwner = net.treasury("nft-owner");
+
+    val nftItem = nftFixture(nftCollection, nftOwner.address);
+
+    val ownerBeforeTransfer = nftItem.get_nft_data().ownerAddress;
+    expect(ownerBeforeTransfer!!).toEqual(nftOwner.address);
+
+    // Send transfer op with only queryId (missing new_owner and rest)
+    val body = beginCell()
+        .storeUint(0x5fcc3d14, 32)  // op::transfer
+        .storeUint(42, 64)          // queryId
+        // missing new_owner and rest!
+        .endCell();
+
+    val result = nftItem.sendAny(
+        nftOwner.address,
+        body,
+        {
+            value: ton("0.05"),
+            bounce: true,
+        }
+    );
+
+    expect(result).toHaveFailedTx({
+        from: nftOwner.address,
+        to: nftItem.address,
+        body: body,
+        exit_code: 9,  // cell underflow
+    });
+
+    val ownerAfterTransfer = nftItem.get_nft_data().ownerAddress;
+    expect(ownerAfterTransfer!!).toEqual(ownerBeforeTransfer!!);
+}
+
+get fun `test bench should deploy 100 nfts via batch deploy`() {
+    val (nftCollection, deployer, _) = setupTest();
+    val nftOwnerAddress = net.randomAddress();
+    val content: Cell<SnakeString> = beginCell().storeSlice("Content").endCell() as Cell<SnakeString>;
+
+    var deployList: map<uint64, BatchDeployDictItem> = createEmptyMap();
+
+    var i = 0;
+    while (i < 100) {
+        deployList.set(i, BatchDeployDictItem {
+            attachTonAmount: ton("0.02"),
+            initParams: NftItemInitAtDeployment {
+                ownerAddress: nftOwnerAddress,
+                content: content,
+            }.toCell(),
+        });
+        i += 1;
+    }
+
+    val nftDeployResult = nftCollection.sendBatchDeployNfts(
+        deployer.address,
+        0,  // queryId
+        deployList,
+        {
+            value: ton("5"),  // more TON for 100 NFTs
+            bounce: true,
+        }
+    );
+
+    expect(nftDeployResult).toHaveSuccessfulTx<BatchDeployNfts>({
+        from: deployer.address,
+        to: nftCollection.address,
+    });
+
+    // Check first and last NFT were deployed
+    val firstNftAddress = nftCollection.get_nft_address_by_index(0);
+    expect(nftDeployResult).toHaveSuccessfulDeploy({
+        from: nftCollection.address,
+        to: firstNftAddress,
+    });
+
+    val lastNftAddress = nftCollection.get_nft_address_by_index(99);
+    expect(nftDeployResult).toHaveSuccessfulDeploy({
+        from: nftCollection.address,
+        to: lastNftAddress,
+    });
+
+    // Verify collection state
+    val newNextItemIndex = nftCollection.get_collection_data().nextItemIndex;
+    expect(newNextItemIndex).toEqual(100);
+}
